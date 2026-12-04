@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -20,6 +21,36 @@ from core.citation import CitationIndex, excerpt, source_heading
 from core.mermaid import split_parts
 
 logger = logging.getLogger(__name__)
+
+# 内置默认卡片模板。占位符语义：
+#   {{content}}  —— 答案正文（归并编号后的）
+#   {{question}} —— 提问
+#
+# 需要自定义时，把自己的模板 JSON 放到工程里，用环境变量
+# ``FEISHU_CARD_RAW_JSON_FILE`` 指向它即可覆盖本模板。
+DEFAULT_TEMPLATE: dict[str, Any] = {
+    "schema": "2.0",
+    "config": {"update_multi": True},
+    "header": {
+        "title": {"tag": "plain_text", "content": "📚 知識庫問答"},
+        "subtitle": {"tag": "plain_text", "content": "{{question}}"},
+        "template": "blue",
+        "padding": "12px 8px 12px 8px",
+    },
+    "body": {
+        "direction": "vertical",
+        "padding": "12px 12px 12px 12px",
+        "elements": [
+            {
+                "tag": "markdown",
+                "content": "{{content}}",
+                "text_align": "left",
+                "text_size": "normal",
+                "margin": "0px 0px 0px 0px",
+            }
+        ],
+    },
+}
 
 
 def build_image_element(image_key: str, title: str = "流程图") -> dict[str, Any]:
@@ -101,7 +132,7 @@ class FeishuCardRenderer:
 
     def __init__(
         self,
-        template_path: str,
+        template_path: str = "",
         *,
         card_var_answer: str = "content",
         card_var_question: str = "question",
@@ -117,20 +148,26 @@ class FeishuCardRenderer:
         self.max_chars_per_chunk = max_chars_per_chunk
         self.max_bytes = max_bytes
         self.sanitize = sanitize or (lambda text: text)
-        self._template: str | None = None
+        self._template: dict[str, Any] | None = None
 
     # ---------------------------------------------------------------- 模板
 
-    def template(self) -> str:
+    def template(self) -> dict[str, Any]:
+        """取卡片模板；未指定外部模板时用内置默认模板。"""
         if self._template is None:
-            path = self.template_path
-            if not os.path.isabs(path):
-                path = os.path.join(
-                    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                    path,
-                )
-            with open(path, "r", encoding="utf-8") as fh:
-                self._template = fh.read()
+            if not self.template_path:
+                self._template = copy.deepcopy(DEFAULT_TEMPLATE)
+            else:
+                path = self.template_path
+                if not os.path.isabs(path):
+                    path = os.path.join(
+                        os.path.dirname(
+                            os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                        ),
+                        path,
+                    )
+                with open(path, "r", encoding="utf-8") as fh:
+                    self._template = json.load(fh)
         return self._template
 
     # ---------------------------------------------------------------- 渲染
@@ -144,7 +181,7 @@ class FeishuCardRenderer:
         mermaid_images: list[str] | None = None,
     ) -> str:
         """渲染卡片 content JSON。"""
-        card = json.loads(self.template())
+        card = copy.deepcopy(self.template())
         variables = {
             self.card_var_answer: self.sanitize(answer),
             self.card_var_question: question,

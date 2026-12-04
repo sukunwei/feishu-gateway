@@ -62,7 +62,7 @@ class RenderConfig:
     """呈现与行为配置。"""
 
     mode: str = "stream"  # stream | agent | retrieval
-    card_template: str = "card_template2.json"
+    card_template: str = ""  # 空 = 用 channels/feishu/cards.py 里的内置模板
     card_var_answer: str = "content"
     card_var_question: str = "question"
     evidence_enabled: bool = True
@@ -143,7 +143,7 @@ def build_settings(env_path: str = ".env") -> Settings:
 
     render = RenderConfig(
         mode=mode,
-        card_template=os.environ.get("FEISHU_CARD_RAW_JSON_FILE", "card_template2.json"),
+        card_template=os.environ.get("FEISHU_CARD_RAW_JSON_FILE", "").strip(),
         card_var_answer=os.environ.get("FEISHU_CARD_VAR_ANSWER", "content"),
         card_var_question=os.environ.get("FEISHU_CARD_VAR_QUESTION", "question"),
         evidence_enabled=os.environ.get("CITATION_EVIDENCE_ENABLED", "1")

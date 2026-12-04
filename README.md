@@ -44,18 +44,34 @@ feishu-gateway/
 ├── app.py                编排层
 ├── config.py             渠道 / 后端 / 呈现 三块配置
 └── tests/                单元测试与端到端冒烟测试
+
+卡片模板内置在 ``channels/feishu/cards.py`` 的 ``DEFAULT_TEMPLATE``；
+要用自己的模板，把 JSON 放进工程并设置 ``FEISHU_CARD_RAW_JSON_FILE`` 指向它。
 ```
 
 ## 快速开始
+
+### 依赖
+
+| 依赖 | 版本 | 用途 |
+| --- | --- | --- |
+| Python | 3.11+ | 运行时 |
+| [lark-oapi](https://pypi.org/project/lark-oapi/) | ≥1.2 | 飞书长连接与开放平台 API |
+| [httpx](https://pypi.org/project/httpx/) | ≥0.27 | 调用 agent 后端与飞书 API |
+| [mermaid-cli](https://www.npmjs.com/package/@mermaid-js/mermaid-cli) | 任意 | **可选**：渲染 mermaid 图（需 Node） |
+
+### 安装
 
 ```bash
 git clone https://github.com/sukunwei/feishu-gateway.git
 cd feishu-gateway
 
-python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3.11 -m venv .venv
+.venv/bin/pip install "lark-oapi>=1.2.0" "httpx>=0.27.0"
+
 cp .env.example .env      # 填入飞书凭据与后端配置
 
-# mermaid 渲染依赖（可选，不用画图可跳过）
+# mermaid 渲染（可选，不用画图可跳过）
 cd mermaid-renderer
 PUPPETEER_SKIP_DOWNLOAD=true npm install @mermaid-js/mermaid-cli --cache ../.npm-cache
 cd ..
