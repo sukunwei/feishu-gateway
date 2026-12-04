@@ -265,20 +265,25 @@ class Gateway:
                 await wakeup.wait()
                 wakeup.clear()
                 text = latest[0]
+                if is_final[0]:
+                    # 最终帧**无条件推**：平台的 promote 答案有时与 narration
+                    # 累积内容完全相同，此时 text == last_pushed，若按「内容没
+                    # 变就跳过」处理，最终帧会被吃掉——而只有最终帧才带引用
+                    # 证据面板，用户看到的就是「停在没有面板的中间帧」。
+                    await push(text, cursor=False)
+                    last_pushed = text
+                    final_pushed.set()
+                    return
                 if text == last_pushed:
                     continue
                 if (
-                    not is_final[0]
-                    and last_pushed
+                    last_pushed
                     and len(text) - len(last_pushed) < settings.render.stream_min_chars
                 ):
                     # 增量太小，等下一次唤醒；首帧无条件推
                     continue
-                await push(text, cursor=not is_final[0])
+                await push(text, cursor=True)
                 last_pushed = text
-                if is_final[0] and text == final_text[0]:
-                    final_pushed.set()
-                    return
                 # 帧间隔下限：平台的 narration 事件常在生成末尾批量到达，
                 # 不加限制的话几帧挤在一瞬间，用户看不到渐进效果。
                 if settings.render.min_frame_interval > 0:
