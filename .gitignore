@@ -1,0 +1,21 @@
+# 凭据与本地配置
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# 运行产物
+bot.log
+feedback.jsonl
+*.png
+
+# Node（mermaid 渲染器）
+.npm-cache/
+node_modules/
+mermaid-renderer/node_modules/
+mermaid-renderer/package-lock.json

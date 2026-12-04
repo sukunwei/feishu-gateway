@@ -1,0 +1,9 @@
+{
+  "name": "mermaid-renderer",
+  "private": true,
+  "version": "1.0.0",
+  "description": "本地渲染 mermaid 为 PNG，供飞书卡片展示",
+  "dependencies": {
+    "@mermaid-js/mermaid-cli": "^12.2.0"
+  }
+}

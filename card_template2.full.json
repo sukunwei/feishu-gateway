@@ -1,0 +1,264 @@
+{
+    "schema": "2.0",
+    "config": {
+        "update_multi": true,
+        "streaming_mode": true,
+        "streaming_config": {
+            "print_step": {
+                "default": 1
+            },
+            "print_frequency_ms": {
+                "default": 70
+            },
+            "print_strategy": "fast"
+        },
+        "style": {
+            "text_size": {
+                "normal": {
+                    "default": "normal",
+                    "pc": "normal",
+                    "mobile": "heading"
+                }
+            }
+        }
+    },
+    "body": {
+        "direction": "vertical",
+        "padding": "12px 12px 12px 12px",
+        "elements": [
+            {
+                "tag": "markdown",
+                "content": "歡迎使用企業知識庫智能問答服務，您可以查詢企業內部規範、業務流程、系統操作手冊等各類知識內容。",
+                "text_align": "left",
+                "text_size": "normal",
+                "margin": "0px 0px 0px 0px"
+            },
+            {
+                "tag": "markdown",
+                "content": "**一、使用說明**\n1. 直接輸入您的問題，AI將自動匹配知識庫內容給出對應解答\n2. 若對解答結果不滿意，可點擊反饋按鈕提交意見\n3. 知識庫內容會定期更新，確保信息的準確性",
+                "text_align": "left",
+                "text_size": "normal",
+                "margin": "0px 0px 0px 0px"
+            },
+            {
+                "tag": "markdown",
+                "content": "**為您推薦 3 篇參考資料**",
+                "text_align": "left",
+                "text_size": "normal",
+                "margin": "0px 0px 0px 0px"
+            },
+            {
+                "tag": "column_set",
+                "flex_mode": "stretch",
+                "horizontal_spacing": "8px",
+                "horizontal_align": "left",
+                "columns": [
+                    {
+                        "tag": "column",
+                        "width": "weighted",
+                        "elements": [
+                            {
+                                "tag": "markdown",
+                                "content": "<number_tag>1</number_tag><link icon='file-link-bitable_outlined' url='https://example.com/guide' pc_url='' ios_url='' android_url=''>知識庫使用入門指南</link>",
+                                "text_align": "left",
+                                "text_size": "normal",
+                                "margin": "0px 0px 0px 0px"
+                            },
+                            {
+                                "tag": "markdown",
+                                "content": "<number_tag>2</number_tag><link icon='file-link-bitable_outlined' url='https://example.com/standard' pc_url='' ios_url='' android_url=''>企業規範標準彙編</link>",
+                                "text_align": "left",
+                                "text_size": "normal",
+                                "margin": "0px 0px 0px 0px"
+                            },
+                            {
+                                "tag": "markdown",
+                                "content": "<number_tag>3</number_tag><link icon='file-link-bitable_outlined' url='https://example.com/faq' pc_url='' ios_url='' android_url=''>常見問題FAQ</link>",
+                                "text_align": "left",
+                                "text_size": "normal",
+                                "margin": "0px 0px 0px 0px"
+                            }
+                        ],
+                        "padding": "0px 0px 0px 0px",
+                        "direction": "vertical",
+                        "horizontal_spacing": "8px",
+                        "vertical_spacing": "2px",
+                        "horizontal_align": "left",
+                        "vertical_align": "top",
+                        "weight": 1
+                    }
+                ],
+                "margin": "0px 0px 0px 0px"
+            },
+            {
+                "tag": "markdown",
+                "content": "**相關操作**",
+                "text_align": "left",
+                "text_size": "normal",
+                "margin": "0px 0px 0px 0px"
+            },
+            {
+                "tag": "column_set",
+                "flex_mode": "stretch",
+                "horizontal_spacing": "8px",
+                "horizontal_align": "left",
+                "columns": [
+                    {
+                        "tag": "column",
+                        "width": "auto",
+                        "elements": [
+                            {
+                                "tag": "button",
+                                "text": {
+                                    "tag": "plain_text",
+                                    "content": "提交知識反饋"
+                                },
+                                "type": "primary_filled",
+                                "width": "default",
+                                "size": "medium",
+                                "margin": "4px 0px 4px 0px"
+                            },
+                            {
+                                "tag": "button",
+                                "text": {
+                                    "tag": "plain_text",
+                                    "content": "查詢歷史記錄"
+                                },
+                                "type": "default",
+                                "width": "default",
+                                "size": "medium",
+                                "margin": "4px 0px 4px 0px"
+                            },
+                            {
+                                "tag": "button",
+                                "text": {
+                                    "tag": "plain_text",
+                                    "content": "知識庫首頁"
+                                },
+                                "type": "default",
+                                "width": "default",
+                                "size": "medium",
+                                "margin": "4px 0px 4px 0px"
+                            }
+                        ],
+                        "padding": "0px 0px 0px 0px",
+                        "direction": "horizontal",
+                        "horizontal_spacing": "8px",
+                        "vertical_spacing": "8px",
+                        "horizontal_align": "left",
+                        "vertical_align": "top",
+                        "margin": "0px 0px 4px 0px"
+                    }
+                ],
+                "margin": "0px 0px 0px 0px"
+            },
+            {
+                "tag": "hr",
+                "margin": "0px 0px 0px 0px"
+            },
+            {
+                "tag": "column_set",
+                "flex_mode": "stretch",
+                "horizontal_spacing": "12px",
+                "horizontal_align": "right",
+                "columns": [
+                    {
+                        "tag": "column",
+                        "width": "weighted",
+                        "elements": [
+                            {
+                                "tag": "markdown",
+                                "content": "<font color=\"grey-600\">以上內容由AI生成，僅供參考。更多詳細信息可點擊引用鏈接查看</font>",
+                                "text_align": "left",
+                                "text_size": "notation",
+                                "margin": "4px 0px 0px 0px"
+                            }
+                        ],
+                        "padding": "0px 0px 0px 0px",
+                        "direction": "vertical",
+                        "horizontal_spacing": "8px",
+                        "vertical_spacing": "8px",
+                        "horizontal_align": "left",
+                        "vertical_align": "top",
+                        "weight": 1
+                    },
+                    {
+                        "tag": "column",
+                        "width": "auto",
+                        "elements": [
+                            {
+                                "tag": "button",
+                                "text": {
+                                    "tag": "plain_text",
+                                    "content": "按钮"
+                                },
+                                "type": "text",
+                                "width": "fill",
+                                "size": "medium",
+                                "icon": {
+                                    "tag": "standard_icon",
+                                    "token": "thumbsup_outlined"
+                                },
+                                "hover_tips": {
+                                    "tag": "plain_text",
+                                    "content": "有幫助"
+                                },
+                                "margin": "4px 0px 4px 0px"
+                            }
+                        ],
+                        "padding": "0px 0px 0px 0px",
+                        "direction": "vertical",
+                        "horizontal_spacing": "8px",
+                        "vertical_spacing": "8px",
+                        "horizontal_align": "left",
+                        "vertical_align": "top",
+                        "margin": "0px 0px 0px 0px"
+                    },
+                    {
+                        "tag": "column",
+                        "width": "auto",
+                        "elements": [
+                            {
+                                "tag": "button",
+                                "text": {
+                                    "tag": "plain_text",
+                                    "content": "按钮"
+                                },
+                                "type": "text",
+                                "width": "default",
+                                "size": "medium",
+                                "icon": {
+                                    "tag": "standard_icon",
+                                    "token": "thumbdown_outlined"
+                                },
+                                "hover_tips": {
+                                    "tag": "plain_text",
+                                    "content": "無幫助"
+                                },
+                                "margin": "4px 0px 4px 0px"
+                            }
+                        ],
+                        "padding": "0px 0px 0px 0px",
+                        "vertical_spacing": "8px",
+                        "horizontal_align": "left",
+                        "vertical_align": "top",
+                        "margin": "0px 0px 0px 0px"
+                    }
+                ],
+                "margin": "0px 0px 0px 0px"
+            }
+        ]
+    },
+    "header": {
+        "title": {
+            "tag": "plain_text",
+            "content": "企業知識庫問答"
+        },
+        "subtitle": {
+            "tag": "plain_text",
+            "content": ""
+        },
+        "template": "blue",
+        "padding": "12px 8px 12px 8px"
+    }
+}
