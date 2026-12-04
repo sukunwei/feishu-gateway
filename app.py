@@ -112,6 +112,8 @@ class Gateway:
         )
         self.store = ConversationStore()
         self.policy = UnansweredPolicy(settings.render.unanswered_text)
+        # 最近一次处理收到的引用元数据条数（供测试区分「平台偶发没给」与「真 bug」）
+        self.last_citation_count = 0
         self.mermaid = (
             LocalMermaidRenderer(
                 timeout=settings.render.mermaid_timeout,
@@ -312,6 +314,7 @@ class Gateway:
             answer_text = "".join(buffer).strip()
 
         citations = CitationIndex(pending_citations)
+        self.last_citation_count = len(citations)
         logger.info(
             "收集到引用元数据 %d 条（答案引用 %d 处）",
             len(citations),

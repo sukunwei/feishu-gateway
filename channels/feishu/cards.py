@@ -139,13 +139,23 @@ def build_evidence_panel(
     sanitize: Any,
     max_chars_per_chunk: int = 400,
     title_template: str = "📄 查看引用原文片段 (共{n}处)",
+    fallback_title: str = "📄 本次检索命中的片段 (共{n}条)",
 ) -> dict[str, Any] | None:
     """构造折叠面板；无可展示证据时返回 None。
 
     面板条目格式：``- **ID:1** - 《文档名》第24页`` + 原文引用块，与正文里的
     ``(ID:1)`` 一一对应。
+
+    **兜底**：当答案里的角标一个都对不上索引时（模型产生了幻觉角标——平台侧
+    只在知识库意图路径上过滤无效角标，助手路径不滤），退而展示本次检索真实
+    命中的片段，标题也相应改成「本次检索命中的片段」。宁可给一份不精确但
+    真实的证据，也不要让整个面板消失。
     """
     citations = index.referenced_citations(answer_text)
+    fallback = False
+    if not citations and len(index):
+        citations = list(index.all())[:5]
+        fallback = True
     if not citations:
         return None
 
@@ -165,13 +175,14 @@ def build_evidence_panel(
     if not elements:
         return None
 
+    template = fallback_title if fallback else title_template
     return {
         "tag": "collapsible_panel",
         "expanded": False,
         # 注意：飞书不接受 border.is_outer_border 字段，带上会报 200621，
         # 这里刻意不下发。
         "header": {
-            "title": {"tag": "plain_text", "content": title_template.format(n=len(elements))},
+            "title": {"tag": "plain_text", "content": template.format(n=len(elements))},
             "background_color": "grey",
             "padding": "8px 8px 8px 8px",
             "position": "top",
@@ -257,7 +268,10 @@ class FeishuCardRenderer:
         card = copy.deepcopy(self.template())
 
         # 角标归并不依赖索引内容：即使 citation 事件缺失（平台偶发），
-        # 正文里的 [ID:n] 也应统一成 (ID:n)，只是没有对应的证据条目
+        # 正文里的 [ID:n] 也应统一成 (ID:n)，只是没有对应的证据条目。
+        # 注意：**证据面板必须用归并前的原文定位切片**——归并后是 (ID:n)，
+        # 再也匹配不到 [ID:n]，面板会整个消失。
+        original_answer = answer
         answer_text = answer
         if self.evidence_enabled:
             answer_text = (citations or CitationIndex()).annotate(answer_text)
@@ -272,7 +286,7 @@ class FeishuCardRenderer:
         if citations and self.evidence_enabled:
             evidence_panel = build_evidence_panel(
                 citations,
-                answer_text,
+                original_answer,
                 sanitize=self.sanitize,
                 max_chars_per_chunk=self.max_chars_per_chunk,
             )

@@ -58,6 +58,14 @@ def test_annotate_works_without_index():
     assert _index().annotate("a[ID:1]b[ID:2]") == "a(ID:1)b(ID:2)"
 
 
+def test_hallucinated_marker_is_removed_when_index_present():
+    """索引非空时，匹配不到切片的角标是幻觉，应移除（与平台过滤行为一致）。"""
+    index = _index(_citation("1"))
+    assert index.annotate("结论[ID:999]") == "结论"
+    # 中间的普通文字保留，只有无效角标本身被去掉
+    assert index.annotate("a[ID:1]b[ID:999]c") == "a(ID:1)bc"
+
+
 # --- 引用定位 ---
 
 def test_referenced_ids_dedupes_in_order():

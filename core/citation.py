@@ -93,15 +93,24 @@ class CitationIndex:
 
         正文只保留编号（紧凑、可追溯），编号到「文档名 + 页码」的映射放在
         引用证据区里展开，避免正文被文件名撑长。
+
+        **索引非空时，匹配不到切片的角标会被移除**——那是指向不存在证据的
+        幻觉角标，留着会让读者点不开、也会让证据区对不上。平台侧
+        ``filter_invalid_citation_markers`` 做的是同一件事。
+        索引为空（后端本次没返回引用元数据）时不做校验，只做归并。
         """
+        strict = bool(self._by_id)
 
         def _replace(match: re.Match) -> str:
-            ids = ID_PATTERN.findall(match.group(0))
-            seen: list[str] = []
-            for citation_id in ids:
-                if citation_id not in seen:
-                    seen.append(citation_id)
-            return "(" + ", ".join(f"ID:{citation_id}" for citation_id in seen) + ")"
+            ids: list[str] = []
+            for citation_id in ID_PATTERN.findall(match.group(0)):
+                if strict and citation_id not in self._by_id:
+                    continue
+                if citation_id not in ids:
+                    ids.append(citation_id)
+            if not ids:
+                return ""
+            return "(" + ", ".join(f"ID:{citation_id}" for citation_id in ids) + ")"
 
         return _MARKER_GROUP_RE.sub(_replace, text or "")
 
@@ -117,6 +126,10 @@ class CitationIndex:
     def to_source_map(self) -> dict[str, str]:
         """编号 → 来源标注，供需要自行渲染的渠道使用。"""
         return {citation_id: self.source_label(citation_id) for citation_id in self._by_id}
+
+    def all(self) -> list[Citation]:
+        """索引里的全部切片（按编号序），供兜底展示使用。"""
+        return [self._by_id[key] for key in sorted(self._by_id, key=lambda k: int(k) if k.isdigit() else 0)]
 
 
 def excerpt(

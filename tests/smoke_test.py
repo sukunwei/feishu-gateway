@@ -174,9 +174,16 @@ async def main(question: str) -> int:
         if legacy_count:
             problems.append(f"答案里仍有 {legacy_count} 处未归并的 [ID:N] 角标")
         if merged_ids and not panel:
-            # citation 事件偶发缺失时，正确降级是「角标照常归并、但没有证据条目」，
-            # 属于已知情形，不算失败
-            print("  （提示：本次未收到引用元数据，证据面板缺失——平台偶发，可忽略）")
+            # 区分两种情况：
+            # - 后端确实返回了引用元数据却没渲染面板 → 真 bug，必须失败
+            # - 后端根本没返回引用元数据 → 平台偶发，正确降级，可忽略
+            if gateway.last_citation_count:
+                problems.append(
+                    f"收到了 {gateway.last_citation_count} 条引用元数据，"
+                    "但没有渲染引用证据面板"
+                )
+            else:
+                print("  （提示：本次后端未返回引用元数据，证据面板缺失——平台偶发，可忽略）")
     elif not short_circuit:
         if panel:
             problems.append(f"{settings.render.mode} 模式下不应渲染引用证据面板")
