@@ -74,6 +74,7 @@ class RenderConfig:
     irrelevant_shortcut: bool = True
     stream_push_interval: float = 0.4
     stream_min_chars: int = 80
+    min_frame_interval: float = 0.25   # 相邻两帧的最小间隔（秒）
     retrieval_top_k: int = 5
     mermaid_enabled: bool = True
     mermaid_timeout: float = 30.0
@@ -160,6 +161,7 @@ def build_settings(env_path: str = ".env") -> Settings:
         in ("1", "true", "yes"),
         stream_push_interval=float(os.environ.get("STREAM_PUSH_INTERVAL", "0.4")),
         stream_min_chars=int(os.environ.get("STREAM_MIN_CHARS", "80")),
+        min_frame_interval=float(os.environ.get("MIN_FRAME_INTERVAL", "0.25")),
         retrieval_top_k=int(os.environ.get("RETRIEVAL_TOP_K", "5")),
         mermaid_enabled=os.environ.get("MERMAID_ENABLED", "1") in ("1", "true", "yes"),
         mermaid_timeout=float(os.environ.get("MERMAID_TIMEOUT", "30")),

@@ -278,6 +278,11 @@ class Gateway:
                 last_pushed = text
                 if is_final[0] and text == final_text[0]:
                     final_pushed.set()
+                    return
+                # 帧间隔下限：平台的 narration 事件常在生成末尾批量到达，
+                # 不加限制的话几帧挤在一瞬间，用户看不到渐进效果。
+                if settings.render.min_frame_interval > 0:
+                    await asyncio.sleep(settings.render.min_frame_interval)
 
         pusher_task = asyncio.create_task(pusher())
 
