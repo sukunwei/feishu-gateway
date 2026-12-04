@@ -5,15 +5,12 @@
 渠道固定是飞书，**后端可换**：nanzi 平台、任何兼容 OpenAI Chat Completions 协议的服务、
 或你自己的 agent 服务。
 
-```
-飞书用户 @机器人
-   ↓ 长连接 WebSocket（SDK 主动连出去，本机无需公网 IP）
-feishu-gateway
-   ↓ POST {后端}/chat/completions  (SSE)
-agent 后端 ── nanzi / openai 兼容 / 你的服务
-   ↓ 增量文本 / 引用证据
-   ↓ 本地渲染 mermaid → PNG
-飞书卡片（原地更新，全程只有一条消息）
+```mermaid
+flowchart TD
+    U["飞书用户 @机器人"] -->|"长连接 WebSocket<br/>（SDK 主动连出去，本机无需公网 IP）"| G["feishu-gateway<br/>core / backends / channels"]
+    G -->|"POST {后端}/chat/completions（SSE）"| B["agent 后端<br/>nanzi · openai 兼容 · 你的服务"]
+    B -->|"增量文本 / 引用证据"| G
+    G -->|"本地渲染 mermaid → PNG<br/>（不外传内容）"| C["飞书卡片<br/>（原地更新，全程只有一条消息）"]
 ```
 
 ## 特性
