@@ -113,7 +113,10 @@ class Gateway:
         self.store = ConversationStore()
         self.policy = UnansweredPolicy(settings.render.unanswered_text)
         self.mermaid = (
-            LocalMermaidRenderer(timeout=settings.render.mermaid_timeout)
+            LocalMermaidRenderer(
+                timeout=settings.render.mermaid_timeout,
+                cache_dir=settings.render.mermaid_cache_dir or None,
+            )
             if settings.render.mermaid_enabled
             else None
         )

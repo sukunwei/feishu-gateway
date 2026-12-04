@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -60,7 +61,14 @@ class MermaidRenderer(Protocol):
 
 
 class LocalMermaidRenderer:
-    """用本地 mermaid-cli 渲染（需要 ``mermaid-renderer/`` 下的依赖）。"""
+    """用本地 mermaid-cli 渲染（需要 ``mermaid-renderer/`` 下的依赖）。
+
+    渲染产物按**源码 hash 缓存**到本地 PNG：知识库问答里同一张流程图会被
+    反复问到（不同的人问同一个制度），缓存能省掉每次约 3 秒的渲染。
+
+    缓存的是 PNG 而不是飞书的 image_key——image_key 有有效期且与应用绑定，
+    缓存它容易在几天后变成失效引用。
+    """
 
     def __init__(
         self,
@@ -69,14 +77,48 @@ class LocalMermaidRenderer:
         scale: int = 2,
         background: str = "white",
         timeout: float = 30.0,
+        cache_dir: str | None = None,
     ) -> None:
+        # 相对路径按**工程根**解析并转成绝对路径：命令执行时 cwd 设为
+        # renderer_dir，若这里仍用相对路径会拼成
+        # 「mermaid-renderer/mermaid-renderer/...」而找不到可执行文件。
+        if not os.path.isabs(renderer_dir):
+            project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            renderer_dir = os.path.join(project_root, renderer_dir)
         self.renderer_dir = renderer_dir
         self.scale = scale
         self.background = background
         self.timeout = timeout
+        self.cache_dir = cache_dir or os.path.expanduser(
+            "~/.cache/feishu-gateway/mermaid"
+        )
 
     def _mmdc_path(self) -> str:
         return os.path.join(self.renderer_dir, "node_modules", ".bin", "mmdc")
+
+    def _cache_path(self, code: str) -> str:
+        digest = hashlib.sha256(code.encode("utf-8")).hexdigest()[:16]
+        return os.path.join(self.cache_dir, f"{digest}.png")
+
+    @staticmethod
+    def _read_cache(path: str) -> bytes | None:
+        try:
+            with open(path, "rb") as fh:
+                return fh.read()
+        except OSError:
+            return None
+
+    @staticmethod
+    def _write_cache(path: str, data: bytes) -> None:
+        """原子写入，避免并发渲染时读到半截文件。"""
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            temp_path = f"{path}.{os.getpid()}.tmp"
+            with open(temp_path, "wb") as fh:
+                fh.write(data)
+            os.replace(temp_path, path)
+        except OSError:
+            logger.warning("写入 mermaid 缓存失败: %s", path)
 
     def _render_sync(self, code: str) -> bytes | None:
         mmdc = self._mmdc_path()
@@ -118,4 +160,12 @@ class LocalMermaidRenderer:
                 return fh.read()
 
     async def render(self, code: str) -> bytes | None:
-        return await asyncio.to_thread(self._render_sync, code)
+        cache_path = self._cache_path(code)
+        cached = await asyncio.to_thread(self._read_cache, cache_path)
+        if cached:
+            logger.info("命中 mermaid 缓存: %s", os.path.basename(cache_path))
+            return cached
+        data = await asyncio.to_thread(self._render_sync, code)
+        if data:
+            await asyncio.to_thread(self._write_cache, cache_path, data)
+        return data

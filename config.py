@@ -77,6 +77,7 @@ class RenderConfig:
     retrieval_top_k: int = 5
     mermaid_enabled: bool = True
     mermaid_timeout: float = 30.0
+    mermaid_cache_dir: str = ""   # 空 = 用 ~/.cache/feishu-gateway/mermaid
     max_question_chars: int = 2000
 
 
@@ -162,6 +163,7 @@ def build_settings(env_path: str = ".env") -> Settings:
         retrieval_top_k=int(os.environ.get("RETRIEVAL_TOP_K", "5")),
         mermaid_enabled=os.environ.get("MERMAID_ENABLED", "1") in ("1", "true", "yes"),
         mermaid_timeout=float(os.environ.get("MERMAID_TIMEOUT", "30")),
+        mermaid_cache_dir=os.environ.get("MERMAID_CACHE_DIR", "").strip(),
         max_question_chars=int(os.environ.get("MAX_QUESTION_CHARS", "2000")),
     )
 

@@ -143,6 +143,10 @@ class MyBackend:
 
 渲染失败时降级为原始代码块，内容不丢。
 
+**本地缓存**：渲染产物按源码 hash 缓存到 `~/.cache/feishu-gateway/mermaid/`（可用
+`MERMAID_CACHE_DIR` 改）。同一张图被反复问到时，第二次直接命中缓存（实测 1.3s → 0.000s），
+省掉渲染但仍会重新上传飞书（image_key 有有效期，不适合缓存）。
+
 ## 已知限制
 
 - 飞书卡片当前版本的 `img` 组件只接受 `img_key`/`alt`/`title`/`preview`：
@@ -155,13 +159,11 @@ class MyBackend:
 ## 测试
 
 ```bash
-.venv/bin/python tests/test_citation.py     # core 层单元测试
+.venv/bin/python tests/test_citation.py      # core 层单元测试
+.venv/bin/python tests/test_ws_dispatch.py   # 事件分发层
+.venv/bin/python tests/test_mermaid_cache.py # mermaid 渲染与缓存
 .venv/bin/python tests/smoke_test.py "产假多少天"   # 端到端（不连飞书）
 ```
 
 改完代码**务必跑 smoke_test**——它走完整链路，参数名写错这类错误只有走完整
 链路才会暴露（曾因此让机器人收到第一条消息就崩溃）。
-
-## 相关
-
-- 平台侧契约见 nanzi 仓库 `openspec/changes/add-knowledge-citation-evidence/`
