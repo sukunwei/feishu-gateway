@@ -200,9 +200,12 @@ class FeishuCardRenderer:
         }
 
         answer_text = variables[self.card_var_answer]
-        if citations and self.evidence_enabled:
-            # 角标 → 编号引用（正文不展开文件名与页码）
-            variables[self.card_var_answer] = citations.annotate(answer_text)
+        if self.evidence_enabled:
+            # 角标归并不依赖索引内容：即使 citation 事件缺失（平台偶发），
+            # 正文里的 [ID:n] 也应统一成 (ID:n)，只是没有对应的证据条目
+            variables[self.card_var_answer] = (citations or CitationIndex()).annotate(
+                answer_text
+            )
 
         self._fill(card, variables)
 

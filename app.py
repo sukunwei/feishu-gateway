@@ -285,19 +285,10 @@ class Gateway:
                 elif event.kind == "citation":
                     pending_citations.extend(event.citations)
                 elif event.kind == "answer":
+                    # 只记录，不立即推：平台大多数时候 citation 在 answer 之前，
+                    # 但偶尔会晚到——流尾再推能把晚到的 citation 一并收齐，
+                    # 否则会出现「角标没归并 / 证据面板缺失」的偶发不一致。
                     answer_text = event.text
-                    citations = CitationIndex(pending_citations)
-                    logger.info(
-                        "收集到引用元数据 %d 条（答案引用 %d 处）",
-                        len(citations),
-                        len(citations.referenced_ids(answer_text)),
-                    )
-                    # mermaid 渲染在推帧前完成，用户看到的是带图的最终卡片
-                    images = await self._render_mermaid(answer_text)
-                    final_text[0] = answer_text
-                    latest[0] = answer_text
-                    is_final[0] = True
-                    wakeup.set()
                 elif event.kind == "error":
                     await self._reply(item, f"❌ {event.text}")
                     pusher_task.cancel()
@@ -310,11 +301,19 @@ class Gateway:
 
         if not answer_text:
             answer_text = "".join(buffer).strip()
-            citations = CitationIndex(pending_citations)
-            final_text[0] = answer_text
-            latest[0] = answer_text
-            is_final[0] = True
-            wakeup.set()
+
+        citations = CitationIndex(pending_citations)
+        logger.info(
+            "收集到引用元数据 %d 条（答案引用 %d 处）",
+            len(citations),
+            len(citations.referenced_ids(answer_text)),
+        )
+        # mermaid 渲染在推帧前完成，用户看到的是带图的最终卡片
+        images = await self._render_mermaid(answer_text)
+        final_text[0] = answer_text
+        latest[0] = answer_text
+        is_final[0] = True
+        wakeup.set()
 
         answer_text = self.policy.normalize(answer_text)
         try:
