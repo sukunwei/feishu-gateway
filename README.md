@@ -42,7 +42,8 @@ feishu-gateway/
 │   ├── cards.py          卡片组装（引用面板、mermaid 图片组件）
 │   └── ws.py             长连接事件源
 ├── app.py                编排层
-└── config.py             渠道 / 后端 / 呈现 三块配置
+├── config.py             渠道 / 后端 / 呈现 三块配置
+└── tests/                单元测试与端到端冒烟测试
 ```
 
 ## 快速开始
@@ -138,8 +139,8 @@ class MyBackend:
 ## 测试
 
 ```bash
-.venv/bin/python test_citation.py     # core 层单元测试
-.venv/bin/python smoke_test.py "产假多少天"   # 端到端（不连飞书）
+.venv/bin/python tests/test_citation.py     # core 层单元测试
+.venv/bin/python tests/smoke_test.py "产假多少天"   # 端到端（不连飞书）
 ```
 
 改完代码**务必跑 smoke_test**——它走完整链路，参数名写错这类错误只有走完整
