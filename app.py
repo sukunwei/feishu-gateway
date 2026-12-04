@@ -121,13 +121,19 @@ class Gateway:
     # ------------------------------------------------------------ 发送帮手
 
     async def _reply(self, item: IncomingMessage, text: str, card: str | None = None) -> str | None:
-        """回复一条消息；给了 card 就发卡片，否则发文本。"""
+        """回复一条消息；给了 card 就发卡片，否则发文本。
+
+        注意：``FeishuClient.reply`` 的 ``msg_type`` 是 keyword-only，必须用
+        partial/lambda 按关键字传——按位置传会 TypeError。
+        """
         if card is not None:
             return await asyncio.to_thread(
-                self.client.reply, item.message_id, card, "interactive"
+                lambda: self.client.reply(item.message_id, card, msg_type="interactive")
             )
         return await asyncio.to_thread(
-            self.client.reply, item.message_id, _text_content(text), "text"
+            lambda: self.client.reply(
+                item.message_id, _text_content(text), msg_type="text"
+            )
         )
 
     async def _update(self, message_id: str, card: str) -> None:
@@ -308,8 +314,8 @@ class Gateway:
             len(citations),
             len(citations.referenced_ids(answer_text)),
         )
-        # mermaid 渲染在推帧前完成，用户看到的是带图的最终卡片
-        images = await self._render_mermaid(answer_text)
+        # 先推最终答案，**不**等 mermaid 渲染——渲染要几秒，等它会让用户
+        # 盯着停在中间帧的卡片。渲染完再补一次带图的卡片。
         final_text[0] = answer_text
         latest[0] = answer_text
         is_final[0] = True
@@ -321,6 +327,21 @@ class Gateway:
         except asyncio.TimeoutError:
             logger.warning("最终答案推送超时")
         pusher_task.cancel()
+
+        # mermaid 图后补：答案已经推完了，渲染完再把带图的卡片补发一次
+        images = await self._render_mermaid(answer_text)
+        if images and placeholder_id:
+            try:
+                card = self.renderer.render(
+                    answer=answer_text,
+                    question=question,
+                    citations=citations,
+                    mermaid_images=images,
+                )
+                await self._update(placeholder_id, card)
+                logger.info("已补发带 mermaid 图的卡片")
+            except Exception:  # noqa: BLE001
+                logger.exception("补发带 mermaid 图的卡片失败")
 
     async def _render_mermaid(self, answer: str) -> list[str]:
         """渲染答案里的 mermaid 并上传，返回 image_key 列表。"""
@@ -409,6 +430,9 @@ async def run(settings: Settings) -> None:
         settings.channel.app_secret,
         on_message=queue.put_nowait,
         reply_only_when_mentioned=settings.channel.reply_only_when_mentioned,
+        # SDK 回调在 WebSocket 线程，必须把事件投递回事件循环线程
+        loop=asyncio.get_running_loop(),
+        log_level=os.environ.get("FEISHU_LOG_LEVEL", "INFO"),
     )
 
     def run_sdk() -> None:

@@ -34,14 +34,19 @@ from core.session import IncomingMessage  # noqa: E402
 
 
 class FakeClient:
-    """假的飞书客户端，记录所有发送与更新。"""
+    """假的飞书客户端，记录所有发送与更新。
+
+    签名必须与 ``channels/feishu/client.FeishuClient`` **严格一致**（含
+    keyword-only 参数）——之前替身把 ``msg_type`` 写成普通参数，导致真实调用
+    位置传参 TypeError 时测试依然全绿。
+    """
 
     def __init__(self) -> None:
         self.replies: list[tuple[float, str, int, str]] = []
         self.updates: list[tuple[float, str, int]] = []
         self.started = time.monotonic()
 
-    def reply(self, message_id: str, content: str, msg_type: str = "text"):
+    def reply(self, message_id: str, content: str, *, msg_type: str = "text"):
         self.replies.append(
             (
                 time.monotonic() - self.started,
@@ -57,7 +62,7 @@ class FakeClient:
             (time.monotonic() - self.started, content, len(content.encode("utf-8")))
         )
 
-    def upload_image(self, image_bytes: bytes, filename: str = "diagram.png"):
+    def upload_image(self, image_bytes: bytes, *, filename: str = "diagram.png"):
         return "img_fake"
 
 

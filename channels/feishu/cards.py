@@ -45,7 +45,7 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
         },
     },
     "header": {
-        "title": {"tag": "plain_text", "content": "南孜知识库"},
+        "title": {"tag": "plain_text", "content": "HR Desk"},
         "template": "blue",
         "padding": "10px 8px 10px 8px",
     },

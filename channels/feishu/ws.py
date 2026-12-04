@@ -30,7 +30,13 @@ def extract_text(content: str) -> str:
 
 
 class FeishuEventSource:
-    """飞书长连接客户端。"""
+    """飞书长连接客户端。
+
+    注意：SDK 的事件回调运行在**独立的 WebSocket 线程**里。回调若直接调用
+    asyncio 的非线程安全 API（如 ``asyncio.Queue.put_nowait``），事件会进队列
+    但事件循环收不到唤醒，表现为「发了消息没反应」。因此这里统一用
+    ``loop.call_soon_threadsafe`` 把事件投递回事件循环线程。
+    """
 
     def __init__(
         self,
@@ -40,6 +46,7 @@ class FeishuEventSource:
         on_message: Callable[[IncomingMessage], None],
         on_card_action: Callable[[dict[str, Any]], None] | None = None,
         reply_only_when_mentioned: bool = True,
+        loop: Any = None,
         log_level: str = "INFO",
     ) -> None:
         self.app_id = app_id
@@ -47,8 +54,22 @@ class FeishuEventSource:
         self.on_message = on_message
         self.on_card_action = on_card_action
         self.reply_only_when_mentioned = reply_only_when_mentioned
+        self.loop = loop
         self.log_level = log_level
         self.robot_open_id: str | None = None
+
+    def _dispatch(self, item: IncomingMessage) -> None:
+        """把事件安全地投递到事件循环线程。"""
+        loop = self.loop
+        if loop is not None:
+            try:
+                loop.call_soon_threadsafe(self.on_message, item)
+                return
+            except RuntimeError:
+                # 事件循环已关闭
+                logger.exception("事件循环已关闭，消息投递失败")
+                return
+        self.on_message(item)
 
     # ---------------------------------------------------------------- 事件
 
@@ -81,7 +102,13 @@ class FeishuEventSource:
                 if not self._mentions_robot(data):
                     logger.info("群内消息未 @ 机器人，忽略")
                     return
-            self.on_message(
+            logger.info(
+                "收到飞书消息: chat_type=%s chat_id=%s text=%s",
+                chat_type,
+                message.chat_id,
+                text[:80],
+            )
+            self._dispatch(
                 IncomingMessage(
                     message_id=message.message_id,
                     chat_id=message.chat_id,
@@ -147,10 +174,15 @@ class FeishuEventSource:
 
     def run(self) -> None:
         """建立长连接并阻塞（Ctrl+C 退出）。"""
+        level = (
+            lark.LogLevel.DEBUG
+            if self.log_level.upper() == "DEBUG"
+            else lark.LogLevel.INFO
+        )
         ws_client = lark.ws.Client(
             self.app_id,
             self.app_secret,
             event_handler=self.handler(),
-            log_level=lark.LogLevel.INFO,
+            log_level=level,
         )
         ws_client.start()
