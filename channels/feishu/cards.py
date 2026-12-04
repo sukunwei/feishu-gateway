@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 #
 # 标题放在 body 里用 markdown 三级标题，而不是飞书 header：
 # header 的 title 字号由客户端固定（偏大），无法调小；body 的 markdown
-# 标题层级可控，视觉上更紧凑。
+# 标题层级可控，视觉上更紧凑。header 仍保留蓝色标题栏（template=blue），
+# 栏内写短标题，正文里的三级标题才是主标题。
 #
 # 需要自定义时，把自己的模板 JSON 放到工程里，用环境变量
 # ``FEISHU_CARD_RAW_JSON_FILE`` 指向它即可覆盖本模板。
@@ -42,6 +43,11 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
                 "normal": {"default": "normal", "pc": "normal", "mobile": "heading"}
             }
         },
+    },
+    "header": {
+        "title": {"tag": "plain_text", "content": "南孜知识库"},
+        "template": "blue",
+        "padding": "10px 8px 10px 8px",
     },
     "body": {
         "direction": "vertical",
