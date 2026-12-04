@@ -1,0 +1,333 @@
+"""飞书卡片组装。
+
+把「答案 + 引用证据 + mermaid 图片」渲染成飞书卡片 JSON。
+
+飞书卡片 JSON 2.0 的几处实测约束（踩过的坑）：
+- ``collapsible_panel`` 可用，但 ``border.is_outer_border`` 字段不被接受
+- ``img`` 组件只接受 ``img_key`` / ``alt`` / ``title`` / ``preview``：
+  带 ``size`` 报 ``img size is not allowed``，带 ``scale_type`` 报
+  ``invalid scale_type``
+- 卡片 ``content`` 硬上限 30KB，超限整条消息发送失败
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+from typing import Any
+
+from core.citation import CitationIndex, excerpt, source_heading
+from core.mermaid import split_parts
+
+logger = logging.getLogger(__name__)
+
+
+def build_image_element(image_key: str, title: str = "流程图") -> dict[str, Any]:
+    """飞书卡片的图片组件。"""
+    return {
+        "tag": "img",
+        "img_key": image_key,
+        "alt": {"tag": "plain_text", "content": title},
+        "title": {"tag": "plain_text", "content": title},
+        "preview": False,
+    }
+
+
+def build_evidence_panel(
+    index: CitationIndex,
+    answer_text: str,
+    *,
+    sanitize: Any,
+    max_chars_per_chunk: int = 400,
+    title_template: str = "📄 查看引用原文片段 (共{n}处)",
+) -> dict[str, Any] | None:
+    """构造折叠面板；无可展示证据时返回 None。
+
+    面板条目格式：``- **ID:1** - 《文档名》第24页`` + 原文引用块，与正文里的
+    ``(ID:1)`` 一一对应。
+    """
+    citations = index.referenced_citations(answer_text)
+    if not citations:
+        return None
+
+    elements: list[dict[str, Any]] = []
+    for citation in citations:
+        if not citation.content.strip():
+            continue
+        quote = excerpt(citation, sanitize=sanitize, max_chars=max_chars_per_chunk)
+        if not quote:
+            continue
+        elements.append(
+            {
+                "tag": "markdown",
+                "content": f"{source_heading(citation)}\n{quote}",
+            }
+        )
+    if not elements:
+        return None
+
+    return {
+        "tag": "collapsible_panel",
+        "expanded": False,
+        # 注意：飞书不接受 border.is_outer_border 字段，带上会报 200621，
+        # 这里刻意不下发。
+        "header": {
+            "title": {"tag": "plain_text", "content": title_template.format(n=len(elements))},
+            "background_color": "grey",
+            "padding": "8px 8px 8px 8px",
+            "position": "top",
+        },
+        "elements": elements,
+    }
+
+
+def strip_evidence_panel(card: dict[str, Any]) -> None:
+    """移除折叠面板（体积超限时降级用）。"""
+    body = card.get("body")
+    if not isinstance(body, dict):
+        return
+    elements = body.get("elements")
+    if not isinstance(elements, list):
+        return
+    body["elements"] = [
+        element
+        for element in elements
+        if not (isinstance(element, dict) and element.get("tag") == "collapsible_panel")
+    ]
+
+
+class FeishuCardRenderer:
+    """把答案渲染成飞书卡片 JSON。"""
+
+    def __init__(
+        self,
+        template_path: str,
+        *,
+        card_var_answer: str = "content",
+        card_var_question: str = "question",
+        evidence_enabled: bool = True,
+        max_chars_per_chunk: int = 400,
+        max_bytes: int = 30 * 1024,
+        sanitize: Any = None,
+    ) -> None:
+        self.template_path = template_path
+        self.card_var_answer = card_var_answer
+        self.card_var_question = card_var_question
+        self.evidence_enabled = evidence_enabled
+        self.max_chars_per_chunk = max_chars_per_chunk
+        self.max_bytes = max_bytes
+        self.sanitize = sanitize or (lambda text: text)
+        self._template: str | None = None
+
+    # ---------------------------------------------------------------- 模板
+
+    def template(self) -> str:
+        if self._template is None:
+            path = self.template_path
+            if not os.path.isabs(path):
+                path = os.path.join(
+                    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                    path,
+                )
+            with open(path, "r", encoding="utf-8") as fh:
+                self._template = fh.read()
+        return self._template
+
+    # ---------------------------------------------------------------- 渲染
+
+    def render(
+        self,
+        *,
+        answer: str,
+        question: str,
+        citations: CitationIndex | None = None,
+        mermaid_images: list[str] | None = None,
+    ) -> str:
+        """渲染卡片 content JSON。"""
+        card = json.loads(self.template())
+        variables = {
+            self.card_var_answer: self.sanitize(answer),
+            self.card_var_question: question,
+        }
+
+        answer_text = variables[self.card_var_answer]
+        if citations and self.evidence_enabled:
+            # 角标 → 编号引用（正文不展开文件名与页码）
+            variables[self.card_var_answer] = citations.annotate(answer_text)
+
+        self._fill(card, variables)
+
+        evidence_panel = None
+        if citations and self.evidence_enabled:
+            evidence_panel = build_evidence_panel(
+                citations,
+                answer_text,
+                sanitize=self.sanitize,
+                max_chars_per_chunk=self.max_chars_per_chunk,
+            )
+            if evidence_panel is not None:
+                body = card.get("body")
+                if isinstance(body, dict) and isinstance(body.get("elements"), list):
+                    body["elements"].append(evidence_panel)
+
+        if mermaid_images:
+            self._inject_images(card, variables[self.card_var_answer], mermaid_images)
+
+        rendered = json.dumps(card, ensure_ascii=False)
+        if evidence_panel is not None and len(rendered.encode("utf-8")) > self.max_bytes:
+            # 体积超限：降级为不含折叠面板（答案与编号引用必须保留）
+            strip_evidence_panel(card)
+            rendered = json.dumps(card, ensure_ascii=False)
+            logger.warning("卡片超过 %d 字节，引用证据区已降级移除", self.max_bytes)
+        return rendered
+
+    # ---------------------------------------------------------------- 内部
+
+    def _fill(self, card: dict[str, Any], variables: dict[str, str]) -> None:
+        """把变量填进模板：有占位符就精确替换，否则按语义智能插入。"""
+        if self._contains(card, self.card_var_answer) or self._contains(
+            card, self.card_var_question
+        ):
+            self._replace(card, variables)
+        else:
+            self._smart_insert(card, variables)
+
+    @staticmethod
+    def _iter_strings(node: Any):
+        if isinstance(node, str):
+            yield node
+        elif isinstance(node, dict):
+            for value in node.values():
+                yield from FeishuCardRenderer._iter_strings(value)
+        elif isinstance(node, list):
+            for item in node:
+                yield from FeishuCardRenderer._iter_strings(item)
+
+    @staticmethod
+    def _contains(card: dict[str, Any], name: str) -> bool:
+        import re
+
+        pattern = re.compile(
+            r"\{\{\s*" + re.escape(name) + r"\s*\}\}|\$\{\s*" + re.escape(name) + r"\s*\}"
+        )
+        return any(pattern.search(text) for text in FeishuCardRenderer._iter_strings(card))
+
+    @staticmethod
+    def _replace(card: dict[str, Any], variables: dict[str, str]) -> None:
+        import re
+
+        pattern = re.compile(
+            r"\{\{\s*([A-Za-z_][\w]*)\s*\}\}|\$\{\s*([A-Za-z_][\w]*)\s*\}"
+        )
+
+        def _sub(match: re.Match) -> str:
+            key = match.group(1) or match.group(2)
+            return str(variables.get(key, match.group(0)))
+
+        def _walk(node: Any) -> None:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == "content" and isinstance(value, str):
+                        node[key] = pattern.sub(_sub, value)
+                    else:
+                        _walk(value)
+            elif isinstance(node, list):
+                for index, item in enumerate(node):
+                    if isinstance(item, str):
+                        node[index] = pattern.sub(_sub, item)
+                    else:
+                        _walk(item)
+
+        _walk(card)
+
+    def _smart_insert(self, card: dict[str, Any], variables: dict[str, str]) -> None:
+        """模板里没有占位符时：问题填 header.subtitle，答案插到免责/引用提示块之前。"""
+        import re
+
+        anchor = re.compile(
+            r"AI\s*生成|僅供參考|仅供参考|以上內容由|以上内容由|本文由|本內容由|内容由\s*AI"
+        )
+        question = variables.get(self.card_var_question, "")
+        answer = variables.get(self.card_var_answer, "")
+
+        header = card.setdefault("header", {})
+        subtitle = header.get("subtitle")
+        if isinstance(subtitle, dict) and not (subtitle.get("content") or "").strip():
+            subtitle["content"] = question
+        elif not isinstance(subtitle, dict):
+            header["subtitle"] = {"tag": "plain_text", "content": question}
+
+        body = card.get("body")
+        if not isinstance(body, dict):
+            body = card["body"] = {}
+        elements = body.get("elements")
+        if not isinstance(elements, list):
+            elements = body["elements"] = []
+
+        answer_element = {
+            "tag": "markdown",
+            "content": f"**問：** {question}\n\n{answer}",
+            "text_align": "left",
+            "text_size": "normal",
+            "margin": "8px 0px 0px 0px",
+        }
+        insert_at = None
+        for index, element in enumerate(elements):
+            text = " ".join(self._iter_strings(element))
+            if anchor.search(text):
+                insert_at = index
+                break
+        if insert_at is None:
+            elements.append(answer_element)
+        else:
+            elements.insert(insert_at, answer_element)
+        body["elements"] = elements
+
+    def _inject_images(
+        self,
+        card: dict[str, Any],
+        answer_text: str,
+        mermaid_images: list[str],
+    ) -> None:
+        """把答案里的 mermaid 代码块换成图片组件。"""
+        body = card.get("body")
+        if not isinstance(body, dict):
+            return
+        elements = body.get("elements")
+        if not isinstance(elements, list) or not answer_text:
+            return
+
+        parts = split_parts(answer_text)
+        if not any(kind == "mermaid" for kind, _ in parts):
+            return
+
+        target = None
+        for element in elements:
+            if isinstance(element, dict) and element.get("tag") == "markdown":
+                content = str(element.get("content") or "")
+                if content and (content in answer_text or answer_text in content):
+                    target = element
+                    break
+        if target is None:
+            return
+
+        new_elements: list[Any] = []
+        image_index = 0
+        for kind, payload in parts:
+            if kind == "text":
+                new_elements.append({"tag": "markdown", "content": payload})
+                continue
+            image_key = ""
+            if image_index < len(mermaid_images):
+                image_key = mermaid_images[image_index]
+            image_index += 1
+            if image_key:
+                new_elements.append(build_image_element(image_key))
+            else:
+                # 渲染失败：降级展示代码块，保留内容
+                new_elements.append(
+                    {"tag": "markdown", "content": f"```mermaid\n{payload}\n```"}
+                )
+
+        position = elements.index(target)
+        body["elements"] = elements[:position] + new_elements + elements[position + 1 :]
