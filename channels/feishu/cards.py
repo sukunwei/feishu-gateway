@@ -26,16 +26,22 @@ logger = logging.getLogger(__name__)
 #   {{content}}  —— 答案正文（归并编号后的）
 #   {{question}} —— 提问
 #
+# 标题放在 body 里用 markdown 三级标题，而不是飞书 header：
+# header 的 title 字号由客户端固定（偏大），无法调小；body 的 markdown
+# 标题层级可控，视觉上更紧凑。
+#
 # 需要自定义时，把自己的模板 JSON 放到工程里，用环境变量
 # ``FEISHU_CARD_RAW_JSON_FILE`` 指向它即可覆盖本模板。
 DEFAULT_TEMPLATE: dict[str, Any] = {
     "schema": "2.0",
-    "config": {"update_multi": True},
-    "header": {
-        "title": {"tag": "plain_text", "content": "📚 知識庫問答"},
-        "subtitle": {"tag": "plain_text", "content": "{{question}}"},
-        "template": "blue",
-        "padding": "12px 8px 12px 8px",
+    "config": {
+        "update_multi": True,
+        # text_size 控制正文默认字号；pc/mobile 必须是字符串（写成对象会被拒）
+        "style": {
+            "text_size": {
+                "normal": {"default": "normal", "pc": "normal", "mobile": "heading"}
+            }
+        },
     },
     "body": {
         "direction": "vertical",
@@ -43,7 +49,7 @@ DEFAULT_TEMPLATE: dict[str, Any] = {
         "elements": [
             {
                 "tag": "markdown",
-                "content": "{{content}}",
+                "content": "### 📚 知識庫問答\n\n> {{question}}\n\n{{content}}",
                 "text_align": "left",
                 "text_size": "normal",
                 "margin": "0px 0px 0px 0px",
