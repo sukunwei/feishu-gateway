@@ -19,8 +19,12 @@ from typing import Any
 
 from core.citation import CitationIndex, excerpt, source_heading
 from core.mermaid import split_parts
+from core.tables import split_text_and_tables
 
 logger = logging.getLogger(__name__)
+
+# 答案占位符的哨兵：先填进模板，再被渲染好的元素序列替换掉
+_ANSWER_MARK = "\x00ANSWER\x00"
 
 # 内置默认卡片模板。占位符语义：
 #   {{content}}  —— 答案正文（归并编号后的）
@@ -73,6 +77,58 @@ def build_image_element(image_key: str, title: str = "流程图") -> dict[str, A
         "alt": {"tag": "plain_text", "content": title},
         "title": {"tag": "plain_text", "content": title},
         "preview": False,
+    }
+
+
+def build_table_component(table: Any, *, page_size: int = 10) -> dict[str, Any]:
+    """把表格转成飞书卡片的原生 ``table`` 组件。
+
+    飞书卡片的 markdown 组件**不解析 markdown 表格语法**，原样发会显示成一堆
+    ``|`` 管道符；而 ``table`` 组件能真正渲染成表格。
+
+    实测约束：``rows`` 里的每个 key 必须对应 ``columns[].name``；
+    ``columns[].name`` 只能是英文标识符（中文表头放 ``display_name``）。
+    """
+    header = list(table.header or [])
+    rows = list(table.rows or [])
+    width = table.column_count or 1
+    if width == 0:
+        return {}
+
+    columns = []
+    for index in range(width):
+        display = header[index] if index < len(header) else f"列{index + 1}"
+        columns.append(
+            {
+                "name": f"col{index}",
+                "display_name": display or f"列{index + 1}",
+                "data_type": "text",
+                "width": "auto",
+            }
+        )
+
+    payload_rows = []
+    for row in rows:
+        item: dict[str, Any] = {}
+        for index in range(width):
+            cell = row[index] if index < len(row) else ""
+            item[f"col{index}"] = str(cell)
+        payload_rows.append(item)
+
+    return {
+        "tag": "table",
+        "page_size": max(1, min(page_size, len(payload_rows) or 1)),
+        "row_height": "low",
+        "header_style": {
+            "text_align": "left",
+            "text_size": "normal",
+            "background_style": "grey",
+            "text_color": "default",
+            "bold": True,
+            "lines": 1,
+        },
+        "columns": columns,
+        "rows": payload_rows,
     }
 
 
@@ -192,22 +248,25 @@ class FeishuCardRenderer:
         citations: CitationIndex | None = None,
         mermaid_images: list[str] | None = None,
     ) -> str:
-        """渲染卡片 content JSON。"""
+        """渲染卡片 content JSON。
+
+        答案会被拆成「文本段 / 表格 / mermaid 图」序列，分别渲染成
+        markdown、``table``、``img`` 元素——飞书卡片的 markdown 组件不解析
+        markdown 表格语法，原样发会显示成一堆 ``|``。
+        """
         card = copy.deepcopy(self.template())
-        variables = {
-            self.card_var_answer: self.sanitize(answer),
-            self.card_var_question: question,
-        }
 
-        answer_text = variables[self.card_var_answer]
+        # 角标归并不依赖索引内容：即使 citation 事件缺失（平台偶发），
+        # 正文里的 [ID:n] 也应统一成 (ID:n)，只是没有对应的证据条目
+        answer_text = answer
         if self.evidence_enabled:
-            # 角标归并不依赖索引内容：即使 citation 事件缺失（平台偶发），
-            # 正文里的 [ID:n] 也应统一成 (ID:n)，只是没有对应的证据条目
-            variables[self.card_var_answer] = (citations or CitationIndex()).annotate(
-                answer_text
-            )
+            answer_text = (citations or CitationIndex()).annotate(answer_text)
 
-        self._fill(card, variables)
+        segments = self._split_answer(answer_text)
+        elements = self._build_elements(segments, mermaid_images or [])
+
+        self._fill(card, {self.card_var_question: question, self.card_var_answer: _ANSWER_MARK})
+        self._replace_answer_element(card, elements)
 
         evidence_panel = None
         if citations and self.evidence_enabled:
@@ -222,9 +281,6 @@ class FeishuCardRenderer:
                 if isinstance(body, dict) and isinstance(body.get("elements"), list):
                     body["elements"].append(evidence_panel)
 
-        if mermaid_images:
-            self._inject_images(card, variables[self.card_var_answer], mermaid_images)
-
         rendered = json.dumps(card, ensure_ascii=False)
         if evidence_panel is not None and len(rendered.encode("utf-8")) > self.max_bytes:
             # 体积超限：降级为不含折叠面板（答案与编号引用必须保留）
@@ -232,6 +288,80 @@ class FeishuCardRenderer:
             rendered = json.dumps(card, ensure_ascii=False)
             logger.warning("卡片超过 %d 字节，引用证据区已降级移除", self.max_bytes)
         return rendered
+
+    # ---------------------------------------------------------------- 分段
+
+    def _split_answer(self, text: str) -> list[tuple[str, Any]]:
+        """把答案拆成 text / table / mermaid 段。
+
+        顺序：先按 mermaid 代码块切，再在文本段里抽表格——表格必须**先于**
+        HTML 清洗被提取，否则 ``<table>`` 会被拍平成文本行。
+        """
+        segments: list[tuple[str, Any]] = []
+        for kind, payload in split_parts(text):
+            if kind == "mermaid":
+                segments.append(("mermaid", payload))
+                continue
+            for part_kind, part in split_text_and_tables(payload):
+                if part_kind == "table":
+                    segments.append(("table", part))
+                elif part.strip():
+                    segments.append(("text", self.sanitize(part)))
+        return segments
+
+    def _build_elements(
+        self, segments: list[tuple[str, Any]], mermaid_images: list[str]
+    ) -> list[dict[str, Any]]:
+        """把分段渲染成飞书卡片元素序列。"""
+        elements: list[dict[str, Any]] = []
+        image_index = 0
+        for kind, payload in segments:
+            if kind == "text":
+                elements.append(
+                    {
+                        "tag": "markdown",
+                        "content": payload,
+                        "text_align": "left",
+                        "text_size": "normal",
+                        "margin": "0px 0px 0px 0px",
+                    }
+                )
+            elif kind == "table":
+                component = build_table_component(payload)
+                if component:
+                    elements.append(component)
+            elif kind == "mermaid":
+                image_key = ""
+                if image_index < len(mermaid_images):
+                    image_key = mermaid_images[image_index]
+                image_index += 1
+                if image_key:
+                    elements.append(build_image_element(image_key))
+                else:
+                    # 渲染失败：降级展示代码块，保留内容
+                    elements.append(
+                        {"tag": "markdown", "content": f"```mermaid\n{payload}\n```"}
+                    )
+        return elements
+
+    def _replace_answer_element(
+        self, card: dict[str, Any], elements: list[dict[str, Any]]
+    ) -> None:
+        """把承载答案的那个元素替换成渲染好的元素序列。"""
+        body = card.get("body")
+        if not isinstance(body, dict):
+            return
+        body_elements = body.get("elements")
+        if not isinstance(body_elements, list):
+            body_elements = body["elements"] = []
+        for index, element in enumerate(body_elements):
+            if isinstance(element, dict) and _ANSWER_MARK in str(
+                element.get("content") or ""
+            ):
+                body_elements[index : index + 1] = elements
+                return
+        # 模板里没有答案占位符 → 追加到正文末尾
+        body_elements.extend(elements)
 
     # ---------------------------------------------------------------- 内部
 

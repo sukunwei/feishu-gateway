@@ -17,6 +17,7 @@ flowchart TD
 
 - **打字机效果**：答案逐字长出来，同一张卡片原地更新（不产生第二条消息）
 - **引用证据**：角标归并为 `(ID:1, ID:2)`，折叠面板展开原文片段与来源（文档名 + 页码）
+- **表格**：markdown 表格与 HTML `<table>` 都转成飞书原生 `table` 组件（真表格，可选中可搜索）
 - **Mermaid 图**：本地渲染成 PNG 插入卡片（**不外传内容**，见下）
 - **意图短路**：天气、闲聊这类与知识库无关的问题，直接回固定句，不询问后端
 - **多轮上下文**：按会话记住后端的 conversation_id
@@ -159,6 +160,7 @@ class MyBackend:
 .venv/bin/python tests/test_citation.py      # core 层单元测试
 .venv/bin/python tests/test_ws_dispatch.py   # 事件分发层
 .venv/bin/python tests/test_mermaid_cache.py # mermaid 渲染与缓存
+.venv/bin/python tests/test_tables.py         # 表格解析
 .venv/bin/python tests/smoke_test.py "产假多少天"   # 端到端（不连飞书）
 ```
 
