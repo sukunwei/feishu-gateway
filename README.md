@@ -88,7 +88,7 @@ cd ..
 | 块 | 关键变量 |
 | --- | --- |
 | **渠道** | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` |
-| **后端** | `GATEWAY_BACKEND`（`nanzi` / `openai_compat`）、`NANZI_*` 或 `OPENAI_*` |
+| **后端** | `GATEWAY_BACKEND`（`nanzi` / `openai_compat` / `eka`）、`NANZI_*`、`OPENAI_*` 或 `EKA_*` |
 | **呈现** | `NANZI_MODE`（`stream`/`agent`/`retrieval`）、`CITATION_*`、`MERMAID_*` |
 
 ### 接入一个 OpenAI 兼容的 agent 服务
@@ -100,6 +100,31 @@ OPENAI_API_KEY=sk-xxx
 OPENAI_MODEL=my-agent
 OPENAI_SYSTEM_PROMPT=你是企业内部知识助手。
 ```
+
+### 接入 Enterprise-Knowledge-Agent（EKA）
+
+EKA 是独立的企业知识问答服务，问知识链路走 `POST /api/chat/stream`（SSE）。
+
+```bash
+GATEWAY_BACKEND=eka
+EKA_BASE_URL=http://127.0.0.1:8001
+EKA_TIMEOUT=300
+EKA_MODE=knowledge
+EKA_KNOWLEDGE_DATASET_IDS=
+```
+
+要点：
+
+- **请求固定带 `mode=knowledge`**——查数据（ChatBI）链路本期不接
+- **引用角标约定与网关一致**（`[ID:n]`），引用证据面板直接复用，一行渲染逻辑没改
+- **意图判定交给 EKA**：EKA 服务端自带 intent 分流（越界/闲聊直接拒答并给建议），
+  所以 EKA 后端下网关本地的「意图短路」默认关闭（`IRRELEVANT_SHORTCUT` 留空即按后端默认）
+- **多轮上下文**：EKA 的 `conversation_id` 从 `retrieval` 事件取，按飞书会话记住，
+  下一轮原样回传
+- **思考过程**：模型思考文本折成可展开的「思考过程」面板，只在最终帧出现
+- **未命中文案原样透传**：EKA 的零命中回答带三条建议，网关不再压平成一句固定提示
+- **错误原地覆盖占位卡片**，不额外发第二条消息
+- **超时是分项的**：SSE 长连接用 `read=EKA_TIMEOUT`（默认 300 秒），别调小
 
 ### 接入一个新的后端（代码）
 
