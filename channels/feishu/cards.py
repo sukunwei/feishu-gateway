@@ -191,19 +191,55 @@ def build_evidence_panel(
     }
 
 
-def strip_evidence_panel(card: dict[str, Any]) -> None:
-    """移除折叠面板（体积超限时降级用）。"""
+#: 思考过程文本的截断上限（卡片 30KB 硬上限，超了要降级）
+THINKING_MAX_CHARS = 2000
+
+
+def build_thinking_panel(
+    text: str,
+    *,
+    max_chars: int = THINKING_MAX_CHARS,
+    title: str = "🤔 思考过程",
+) -> dict[str, Any] | None:
+    """构造「思考过程」折叠面板；无内容时返回 None。
+
+    思考文本可能很长（模型的推理过程），而卡片有 30KB 硬上限——超了会
+    让整条消息发不出去，所以这里先截断。
+    """
+    body = (text or "").strip()
+    if not body:
+        return None
+    if len(body) > max_chars:
+        body = body[:max_chars].rstrip() + "\n…（已截断）"
+    return {
+        "tag": "collapsible_panel",
+        "expanded": False,
+        "header": {
+            "title": {"tag": "plain_text", "content": title},
+            "background_color": "grey",
+            "padding": "8px 8px 8px 8px",
+            "position": "top",
+        },
+        "elements": [{"tag": "markdown", "content": body}],
+    }
+
+
+def strip_panels(card: dict[str, Any], *panels: dict[str, Any] | None) -> None:
+    """按对象身份精确摘除指定的面板（不影响其它折叠面板）。
+
+    卡片里可能有多个折叠面板（引用证据、思考过程）。按 ``tag`` 摘会把
+    思考面板一起摘掉，所以这里按**对象身份**摘——只有传进来的那个被移除。
+    """
     body = card.get("body")
     if not isinstance(body, dict):
         return
     elements = body.get("elements")
     if not isinstance(elements, list):
         return
-    body["elements"] = [
-        element
-        for element in elements
-        if not (isinstance(element, dict) and element.get("tag") == "collapsible_panel")
-    ]
+    targets = {id(panel) for panel in panels if panel is not None}
+    if not targets:
+        return
+    body["elements"] = [element for element in elements if id(element) not in targets]
 
 
 class FeishuCardRenderer:
@@ -258,12 +294,15 @@ class FeishuCardRenderer:
         question: str,
         citations: CitationIndex | None = None,
         mermaid_images: list[str] | None = None,
+        thinking_text: str | None = None,
     ) -> str:
         """渲染卡片 content JSON。
 
         答案会被拆成「文本段 / 表格 / mermaid 图」序列，分别渲染成
         markdown、``table``、``img`` 元素——飞书卡片的 markdown 组件不解析
         markdown 表格语法，原样发会显示成一堆 ``|``。
+
+        面板顺序：答案正文 → 引用证据 → 思考过程。
         """
         card = copy.deepcopy(self.template())
 
@@ -291,17 +330,36 @@ class FeishuCardRenderer:
                 max_chars_per_chunk=self.max_chars_per_chunk,
             )
             if evidence_panel is not None:
-                body = card.get("body")
-                if isinstance(body, dict) and isinstance(body.get("elements"), list):
-                    body["elements"].append(evidence_panel)
+                self._append_element(card, evidence_panel)
+
+        thinking_panel = None
+        if thinking_text:
+            thinking_panel = build_thinking_panel(thinking_text)
+            if thinking_panel is not None:
+                self._append_element(card, thinking_panel)
 
         rendered = json.dumps(card, ensure_ascii=False)
-        if evidence_panel is not None and len(rendered.encode("utf-8")) > self.max_bytes:
-            # 体积超限：降级为不含折叠面板（答案与编号引用必须保留）
-            strip_evidence_panel(card)
+        if len(rendered.encode("utf-8")) > self.max_bytes and thinking_panel is not None:
+            # 先摘「思考过程」——它是最不重要的可选项
+            strip_panels(card, thinking_panel)
+            rendered = json.dumps(card, ensure_ascii=False)
+        if len(rendered.encode("utf-8")) > self.max_bytes and evidence_panel is not None:
+            # 还超：再摘引用证据区（答案与编号引用必须保留）
+            strip_panels(card, evidence_panel)
             rendered = json.dumps(card, ensure_ascii=False)
             logger.warning("卡片超过 %d 字节，引用证据区已降级移除", self.max_bytes)
         return rendered
+
+    @staticmethod
+    def _append_element(card: dict[str, Any], element: dict[str, Any]) -> None:
+        """往卡片正文末尾追加一个元素。"""
+        body = card.get("body")
+        if not isinstance(body, dict):
+            return
+        elements = body.get("elements")
+        if not isinstance(elements, list):
+            elements = body["elements"] = []
+        elements.append(element)
 
     # ---------------------------------------------------------------- 分段
 
