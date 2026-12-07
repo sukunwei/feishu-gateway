@@ -36,6 +36,7 @@ feishu-gateway/
 │   └── session.py        会话上下文与未命中策略
 ├── backends/             agent 后端适配器
 │   ├── nanzi.py          nanzi 平台（SSE 流式 + MCP 一次性/检索）
+│   ├── eka.py            EKA 企业知识问答服务（SSE 流式，问知识链路）
 │   └── openai_compat.py  OpenAI Chat Completions 兼容端点
 ├── channels/feishu/      飞书渠道适配器
 │   ├── client.py         飞书 API（发消息 / 原地更新 / 上传图片）
