@@ -13,9 +13,15 @@ EKA 的引用角标约定是 ``[ID:n]``，与网关 ``core/citation.py`` 的归�
 """
 from __future__ import annotations
 
-from typing import Any
+import json
+import logging
+from typing import Any, AsyncIterator
+
+import httpx
 
 from core.agent import AgentEvent, Citation
+
+logger = logging.getLogger(__name__)
 
 
 def translate_event(event: dict[str, Any]) -> list[AgentEvent]:
@@ -63,3 +69,89 @@ def translate_event(event: dict[str, Any]) -> list[AgentEvent]:
 
     # keepalive 与未知事件一律忽略
     return []
+
+
+class EkaBackend:
+    """EKA 后端适配器。"""
+
+    name = "eka"
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout: float = 300.0,
+        mode: str = "knowledge",
+        knowledge_dataset_ids: list[str] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        self.mode = mode
+        self.knowledge_dataset_ids = knowledge_dataset_ids or []
+        # 测试用：注入 MockTransport 就不打真网络
+        self.transport = transport
+
+    def _timeout(self) -> httpx.Timeout:
+        """分项超时。
+
+        SSE 是长连接：生成一段答案可能跑几分钟，**不能**用统一的小超时，
+        否则会在生成中途被切断。connect/write/pool 给固定的小值，read 取配置值。
+        """
+        return httpx.Timeout(
+            connect=10.0, read=self.timeout, write=10.0, pool=10.0
+        )
+
+    def _body(self, question: str, conversation_id: str | None) -> dict[str, Any]:
+        body: dict[str, Any] = {"question": question, "mode": self.mode}
+        if self.knowledge_dataset_ids:
+            body["knowledge_dataset_ids"] = self.knowledge_dataset_ids
+        if conversation_id:
+            body["conversation_id"] = conversation_id
+        return body
+
+    async def stream(
+        self,
+        question: str,
+        *,
+        conversation_id: str | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """消费 EKA 的 SSE，翻译成通用事件流。"""
+        url = f"{self.base_url}/api/chat/stream"
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        }
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._timeout(), transport=self.transport
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    url,
+                    headers=headers,
+                    json=self._body(question, conversation_id),
+                ) as resp:
+                    if resp.status_code != 200:
+                        detail = (await resp.aread()).decode("utf-8", "replace")[:300]
+                        raise RuntimeError(
+                            f"EKA chat 返回 HTTP {resp.status_code}: {detail}"
+                        )
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if not raw:
+                            continue
+                        try:
+                            event = json.loads(raw)
+                        except json.JSONDecodeError:
+                            continue
+                        for produced in translate_event(event):
+                            yield produced
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"调用 EKA chat 失败: {exc}") from exc
+
+    async def close(self) -> None:
+        """无长连接资源，无需清理。"""
+        return None
