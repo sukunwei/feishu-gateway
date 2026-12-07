@@ -55,6 +55,11 @@ class BackendConfig:
     openai_api_key: str = ""
     openai_model: str = ""
     openai_system_prompt: str = ""
+    # EKA（Enterprise-Knowledge-Agent，问知识链路）
+    eka_base_url: str = "http://127.0.0.1:8001"
+    eka_timeout: float = 300.0
+    eka_mode: str = "knowledge"
+    eka_knowledge_dataset_ids: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -118,6 +123,10 @@ def build_settings(env_path: str = ".env") -> Settings:
     if mode not in ("agent", "retrieval", "stream"):
         raise SystemExit("NANZI_MODE 只能是 agent / retrieval / stream")
 
+    eka_mode = os.environ.get("EKA_MODE", "knowledge").strip().lower()
+    if eka_mode not in ("knowledge", "data"):
+        raise SystemExit("EKA_MODE 只能是 knowledge / data")
+
     channel = ChannelConfig(
         app_id=os.environ["FEISHU_APP_ID"],
         app_secret=os.environ["FEISHU_APP_SECRET"],
@@ -141,7 +150,25 @@ def build_settings(env_path: str = ".env") -> Settings:
         openai_api_key=os.environ.get("OPENAI_API_KEY", "").strip(),
         openai_model=os.environ.get("OPENAI_MODEL", "").strip(),
         openai_system_prompt=os.environ.get("OPENAI_SYSTEM_PROMPT", "").strip(),
+        eka_base_url=os.environ.get(
+            "EKA_BASE_URL", "http://127.0.0.1:8001"
+        ).rstrip("/"),
+        eka_timeout=float(os.environ.get("EKA_TIMEOUT", "300")),
+        eka_mode=eka_mode,
+        eka_knowledge_dataset_ids=_split_list(
+            os.environ.get("EKA_KNOWLEDGE_DATASET_IDS", "")
+        ),
     )
+
+    # 意图短路：与知识库完全无关的问题不询问后端。
+    # EKA 服务端自己就有 intent 分流（越界/闲聊直接拒答），本地再短路一遍
+    # 会与它打架——所以 EKA 后端下默认关闭，除非显式配置打开。
+    irrelevant_raw = os.environ.get("IRRELEVANT_SHORTCUT", "").strip()
+    if not irrelevant_raw:
+        # 空字符串与未设置同义——.env 里留空就是「按后端默认」
+        irrelevant_shortcut = backend.kind != "eka"
+    else:
+        irrelevant_shortcut = irrelevant_raw in ("1", "true", "yes")
 
     render = RenderConfig(
         mode=mode,
@@ -157,8 +184,7 @@ def build_settings(env_path: str = ".env") -> Settings:
         unanswered_text=os.environ.get(
             "UNANSWERED_TEXT", "当前知识库未检索到相关内容。"
         ),
-        irrelevant_shortcut=os.environ.get("IRRELEVANT_SHORTCUT", "1")
-        in ("1", "true", "yes"),
+        irrelevant_shortcut=irrelevant_shortcut,
         stream_push_interval=float(os.environ.get("STREAM_PUSH_INTERVAL", "0.4")),
         stream_min_chars=int(os.environ.get("STREAM_MIN_CHARS", "80")),
         min_frame_interval=float(os.environ.get("MIN_FRAME_INTERVAL", "0.25")),
