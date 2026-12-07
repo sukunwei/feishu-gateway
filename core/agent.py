@@ -78,6 +78,8 @@ class AgentEvent:
     - ``narration`` —— 过程叙述的增量片段（打字机的燃料）
     - ``answer``    —— 最终答案（``final=True``）
     - ``citation`` —— 引用证据（``citations`` 携带）
+    - ``reasoning`` —— 模型的思考文本增量（不进入答案正文）
+    - ``status``   —— 状态帧（``payload`` 携带，如「模型仍在思考」、轮次标识）
     - ``meta``      —— 用量等元信息（``payload`` 携带）
     - ``error``     —— 出错（``text`` 携带可展示给用户的信息）
     """
