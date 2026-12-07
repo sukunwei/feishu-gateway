@@ -82,6 +82,15 @@ def build_backend(settings: Settings) -> AgentBackend:
             model=backend.openai_model,
             system_prompt=backend.openai_system_prompt or None,
         )
+    if backend.kind == "eka":
+        from backends.eka import EkaBackend
+
+        return EkaBackend(
+            backend.eka_base_url,
+            timeout=backend.eka_timeout,
+            mode=backend.eka_mode,
+            knowledge_dataset_ids=backend.eka_knowledge_dataset_ids,
+        )
     from backends.nanzi import NanziBackend
 
     return NanziBackend(
@@ -112,6 +121,13 @@ class Gateway:
         )
         self.store = ConversationStore()
         self.policy = UnansweredPolicy(settings.render.unanswered_text)
+        # EKA 只实现流式；配置里写了别的模式也按流式跑
+        self.mode = settings.render.mode
+        if settings.backend.kind == "eka" and self.mode != "stream":
+            logger.warning(
+                "EKA 后端只支持 stream 模式，忽略配置的 mode=%s", self.mode
+            )
+            self.mode = "stream"
         # 最近一次处理收到的引用元数据条数（供测试区分「平台偶发没给」与「真 bug」）
         self.last_citation_count = 0
         self.mermaid = (
@@ -167,10 +183,10 @@ class Gateway:
             await self._reply(item, settings.render.unanswered_text, card)
             return
 
-        if settings.render.mode == "retrieval":
+        if self.mode == "retrieval":
             await self._answer_retrieval(item, question)
             return
-        if settings.render.mode == "agent":
+        if self.mode == "agent":
             await self._answer_agent(item, question)
             return
         await self._answer_stream(item, question)
@@ -246,16 +262,23 @@ class Gateway:
         wakeup = asyncio.Event()
         citations = CitationIndex()
         images: list[str] = []
+        # 思考文本（EKA 的 reasoning_content）——累积到最终帧折成面板
+        reasoning_parts: list[str] = []
+        thinking_text = [""]
+        # 正文还没出来时的状态文案（模型在思考）
+        thinking_hint = [""]
 
         async def push(text: str, cursor: bool = False) -> None:
             if not placeholder_id:
                 return
-            body = text + ("▍" if cursor else "")
+            display = text or thinking_hint[0]
+            body = display + ("▍" if cursor else "")
             card = self.renderer.render(
                 answer=body,
                 question=question,
                 citations=citations if is_final[0] else None,
                 mermaid_images=images if is_final[0] else None,
+                thinking_text=thinking_text[0] if is_final[0] else None,
             )
             await self._update(placeholder_id, card)
 
@@ -265,25 +288,26 @@ class Gateway:
                 await wakeup.wait()
                 wakeup.clear()
                 text = latest[0]
+                display = text or thinking_hint[0]
                 if is_final[0]:
                     # 最终帧**无条件推**：平台的 promote 答案有时与 narration
                     # 累积内容完全相同，此时 text == last_pushed，若按「内容没
                     # 变就跳过」处理，最终帧会被吃掉——而只有最终帧才带引用
                     # 证据面板，用户看到的就是「停在没有面板的中间帧」。
                     await push(text, cursor=False)
-                    last_pushed = text
+                    last_pushed = display
                     final_pushed.set()
                     return
-                if text == last_pushed:
+                if display == last_pushed:
                     continue
                 if (
                     last_pushed
-                    and len(text) - len(last_pushed) < settings.render.stream_min_chars
+                    and len(display) - len(last_pushed) < settings.render.stream_min_chars
                 ):
                     # 增量太小，等下一次唤醒；首帧无条件推
                     continue
                 await push(text, cursor=True)
-                last_pushed = text
+                last_pushed = display
                 # 帧间隔下限：平台的 narration 事件常在生成末尾批量到达，
                 # 不加限制的话几帧挤在一瞬间，用户看不到渐进效果。
                 if settings.render.min_frame_interval > 0:
@@ -305,23 +329,64 @@ class Gateway:
                         wakeup.set()
                 elif event.kind == "citation":
                     pending_citations.extend(event.citations)
+                elif event.kind == "reasoning":
+                    # 模型的思考文本——不进入正文，最终帧折成「思考过程」面板
+                    reasoning_parts.append(event.text)
+                    if not latest[0] and not thinking_hint[0]:
+                        thinking_hint[0] = "🤔 正在思考…"
+                        wakeup.set()
+                elif event.kind == "status":
+                    payload = event.payload or {}
+                    turn_id = payload.get("turn_id")
+                    if turn_id:
+                        logger.info("轮次 turn_id=%s", turn_id)
+                    if (
+                        payload.get("type") == "thinking"
+                        and not latest[0]
+                        and not thinking_hint[0]
+                    ):
+                        thinking_hint[0] = "🤔 正在思考…"
+                        wakeup.set()
+                elif event.kind == "meta":
+                    # EKA 的 retrieval 事件带 conversation_id——多轮上下文靠它
+                    conversation_id = (event.payload or {}).get("conversation_id")
+                    if conversation_id:
+                        self.store.set(item.chat_id, str(conversation_id))
                 elif event.kind == "answer":
                     # 只记录，不立即推：平台大多数时候 citation 在 answer 之前，
                     # 但偶尔会晚到——流尾再推能把晚到的 citation 一并收齐，
                     # 否则会出现「角标没归并 / 证据面板缺失」的偶发不一致。
                     answer_text = event.text
                 elif event.kind == "error":
-                    await self._reply(item, f"❌ {event.text}")
+                    # 原地覆盖占位卡片，不再额外发第二条消息（全程只有一条消息）
+                    if placeholder_id:
+                        await self._update(placeholder_id, self._error_card(event.text))
+                    else:
+                        await self._reply(item, f"❌ {event.text}")
                     pusher_task.cancel()
                     return
         except Exception as exc:  # noqa: BLE001
             logger.exception("流式调用失败: %s", exc)
-            await self._reply(item, f"❌ 流式查询失败：{exc}")
+            if placeholder_id:
+                await self._update(
+                    placeholder_id, self._error_card(f"流式查询失败：{exc}")
+                )
+            else:
+                await self._reply(item, f"❌ 流式查询失败：{exc}")
             pusher_task.cancel()
             return
 
         if not answer_text:
             answer_text = "".join(buffer).strip()
+
+        # 未命中压平：nanzi 等后端把「未检索到」类回答统一成一句固定提示。
+        # EKA 的文案有自己的口径（零命中带三条建议），**原样透传**。
+        # 注意必须在最终帧推送**之前**算完——否则最终卡片与 mermaid 补发卡片
+        # 的文案会不一致（一个压平过、一个没压）。
+        if self.backend.name == "eka":
+            answer_text = answer_text.strip() or settings.render.unanswered_text
+        else:
+            answer_text = self.policy.normalize(answer_text)
 
         citations = CitationIndex(pending_citations)
         self.last_citation_count = len(citations)
@@ -335,9 +400,9 @@ class Gateway:
         final_text[0] = answer_text
         latest[0] = answer_text
         is_final[0] = True
+        thinking_text[0] = "".join(reasoning_parts).strip()
         wakeup.set()
 
-        answer_text = self.policy.normalize(answer_text)
         try:
             await asyncio.wait_for(final_pushed.wait(), timeout=20)
         except asyncio.TimeoutError:
