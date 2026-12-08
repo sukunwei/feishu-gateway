@@ -127,7 +127,9 @@ async def main(question: str) -> int:
     if not fake.replies and not fake.updates:
         problems.append("既没有回复也没有卡片更新")
 
-    short_circuit = is_irrelevant(question)
+    # 意图短路是否生效，取决于后端：EKA 后端下网关本地短路是关的
+    # （意图判定交给 EKA 服务端），此时本问照常走完整链路。
+    short_circuit = settings.render.irrelevant_shortcut and is_irrelevant(question)
 
     if short_circuit:
         print("\n（检测到意图短路：直接回固定句，未询问后端）")
