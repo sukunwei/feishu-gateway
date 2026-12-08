@@ -48,16 +48,24 @@ class FakeBackend:
         self.calls.append(conversation_id)
         index = min(len(self.calls) - 1, len(self.events_per_call) - 1)
         for event in self.events_per_call[index]:
+            # 让出控制权，给后台推帧任务机会先跑一步（否则事件会挤在一帧里）
+            await asyncio.sleep(0.01)
             yield event
 
     async def close(self):
         return None
 
 
-def _gateway(events_per_call, backend_name: str = "eka") -> tuple[Gateway, FakeClient, FakeBackend]:
+def _gateway(
+    events_per_call,
+    backend_name: str = "eka",
+    env: dict | None = None,
+) -> tuple[Gateway, FakeClient, FakeBackend]:
     os.environ["FEISHU_APP_ID"] = "cli_test"
     os.environ["FEISHU_APP_SECRET"] = "secret"
     os.environ["GATEWAY_BACKEND"] = "eka"
+    for key, value in (env or {}).items():
+        os.environ[key] = value
     settings = build_settings(env_path="/nonexistent/.env")
     gateway = Gateway(settings)
     client = FakeClient()
@@ -123,6 +131,29 @@ def test_thinking_panel_appears_on_final_card():
     titles = _panel_titles(_last_card(client))
     assert "🤔 思考过程" in titles
     assert any("引用原文片段" in title for title in titles)
+
+
+def test_first_text_frame_is_pushed_right_after_thinking_hint():
+    """提示帧之后的第一段正文要立刻推出去。
+
+    提示文案「🤔 正在思考…」不能算进打字机的增量阈值——否则开头要攒够
+    一整段才推第一帧，打字机效果在开头被吃掉。
+
+    帧间隔设为 0 是为了让推帧任务不被 0.25s 的节流拖住（否则事件会在
+    一帧里挤完，测不出阈值逻辑）。
+    """
+    events = [AgentEvent(kind="reasoning", text="想一下")]
+    events += [AgentEvent(kind="narration", text=f"第{index}段") for index in range(3)]
+    gateway, client, _ = _gateway(
+        [events], env={"MIN_FRAME_INTERVAL": "0", "STREAM_MIN_CHARS": "80"}
+    )
+
+    asyncio.run(gateway.answer(_item()))
+
+    # 首段正文必须出现在最终帧之前（而不是攒够一整段才一起推）
+    assert any("第0段" in update for update in client.updates[:-1]), (
+        f"正文首帧被增量阈值吞掉了，共 {len(client.updates)} 帧"
+    )
 
 
 def test_error_overwrites_placeholder_card_without_extra_reply():

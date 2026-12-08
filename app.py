@@ -283,7 +283,8 @@ class Gateway:
             await self._update(placeholder_id, card)
 
         async def pusher() -> None:
-            last_pushed = ""
+            last_pushed = ""      # 上次推的**显示**文本（正文或提示语）
+            last_text_len = 0     # 上次推的**正文**长度（增量阈值只看它）
             while True:
                 await wakeup.wait()
                 wakeup.clear()
@@ -301,13 +302,16 @@ class Gateway:
                 if display == last_pushed:
                     continue
                 if (
-                    last_pushed
-                    and len(display) - len(last_pushed) < settings.render.stream_min_chars
+                    last_text_len
+                    and len(text) - last_text_len < settings.render.stream_min_chars
                 ):
-                    # 增量太小，等下一次唤醒；首帧无条件推
+                    # 增量太小，等下一次唤醒；首帧无条件推。
+                    # 阈值只看**正文**长度：提示语「🤔 正在思考…」不该算进来，
+                    # 否则提示之后的正文要攒够一整段才推第一帧。
                     continue
                 await push(text, cursor=True)
                 last_pushed = display
+                last_text_len = len(text)
                 # 帧间隔下限：平台的 narration 事件常在生成末尾批量到达，
                 # 不加限制的话几帧挤在一瞬间，用户看不到渐进效果。
                 if settings.render.min_frame_interval > 0:
