@@ -19,3 +19,6 @@ feedback.jsonl
 node_modules/
 mermaid-renderer/node_modules/
 mermaid-renderer/package-lock.json
+
+# superpowers 工作区（计划、ledger 等临时产物）
+.superpowers/
