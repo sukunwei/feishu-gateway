@@ -267,6 +267,12 @@ class Gateway:
         thinking_text = [""]
         # 正文还没出来时的状态文案（模型在思考）
         thinking_hint = [""]
+        # 卡片更新串行化 + 停止标志：
+        # 写错误卡片要 await，await 期间推帧任务可能又发一帧——那帧 PATCH
+        # 会在错误卡片之后落地，把错误文案盖成半截答案 + 光标。
+        # 串行化保证「错误卡片排在所有在途帧之后」，停止标志保证不再有新帧。
+        update_lock = asyncio.Lock()
+        stopped = [False]
 
         async def push(text: str, cursor: bool = False) -> None:
             if not placeholder_id:
@@ -280,7 +286,10 @@ class Gateway:
                 mermaid_images=images if is_final[0] else None,
                 thinking_text=thinking_text[0] if is_final[0] else None,
             )
-            await self._update(placeholder_id, card)
+            async with update_lock:
+                if stopped[0]:
+                    return
+                await self._update(placeholder_id, card)
 
         async def pusher() -> None:
             last_pushed = ""      # 上次推的**显示**文本（正文或提示语）
@@ -362,19 +371,26 @@ class Gateway:
                     # 否则会出现「角标没归并 / 证据面板缺失」的偶发不一致。
                     answer_text = event.text
                 elif event.kind == "error":
-                    # 原地覆盖占位卡片，不再额外发第二条消息（全程只有一条消息）
+                    # 先停推帧，再写错误卡片（原地覆盖占位卡片，不额外发第二条
+                    # 消息——全程只有一条消息）
+                    stopped[0] = True
                     if placeholder_id:
-                        await self._update(placeholder_id, self._error_card(event.text))
+                        async with update_lock:
+                            await self._update(
+                                placeholder_id, self._error_card(event.text)
+                            )
                     else:
                         await self._reply(item, f"❌ {event.text}")
                     pusher_task.cancel()
                     return
         except Exception as exc:  # noqa: BLE001
             logger.exception("流式调用失败: %s", exc)
+            stopped[0] = True
             if placeholder_id:
-                await self._update(
-                    placeholder_id, self._error_card(f"流式查询失败：{exc}")
-                )
+                async with update_lock:
+                    await self._update(
+                        placeholder_id, self._error_card(f"流式查询失败：{exc}")
+                    )
             else:
                 await self._reply(item, f"❌ 流式查询失败：{exc}")
             pusher_task.cancel()
@@ -422,6 +438,9 @@ class Gateway:
                     question=question,
                     citations=citations,
                     mermaid_images=images,
+                    # 补发的这张卡片会盖掉最终帧——思考过程面板必须一起带上，
+                    # 否则流程类问题（EKA 会出 mermaid）恰好看不到思考过程
+                    thinking_text=thinking_text[0],
                 )
                 await self._update(placeholder_id, card)
                 logger.info("已补发带 mermaid 图的卡片")

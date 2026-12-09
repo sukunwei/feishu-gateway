@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -131,6 +132,102 @@ def test_thinking_panel_appears_on_final_card():
     titles = _panel_titles(_last_card(client))
     assert "🤔 思考过程" in titles
     assert any("引用原文片段" in title for title in titles)
+
+
+class SlowFrameClient(FakeClient):
+    """模拟「在途的 PATCH 还没落地」：正文帧慢，错误帧快。
+
+    飞书 PATCH 是异步落地的——错误卡片写进去的同时，可能还有一帧正文在路上。
+    """
+
+    def update_message(self, message_id, content):
+        if "❌" in content:
+            self.updates.append(content)  # 错误帧立刻落地
+            return
+        time.sleep(0.5)  # 正文帧慢
+        self.updates.append(content)
+
+
+class StagedBackend:
+    """按脚本逐个吐事件，中间可以插延时。"""
+
+    name = "eka"
+
+    def __init__(self, script: list[tuple[float, AgentEvent]]) -> None:
+        self.script = script
+        self.calls: list[str | None] = []
+
+    async def stream(self, question, *, conversation_id=None):
+        self.calls.append(conversation_id)
+        for delay, event in self.script:
+            await asyncio.sleep(delay)
+            yield event
+
+    async def close(self):
+        return None
+
+
+def test_error_card_is_not_overwritten_by_a_stale_frame():
+    """错误卡片必须是最后落地的那一帧。
+
+    错误分支里如果先 await 错误卡片、再取消推帧任务，在途的正文帧 PATCH
+    （``asyncio.to_thread`` 不可取消）会在错误卡片之后落地，把错误文案
+    盖成半截答案 + 光标——用户看不到任何错误提示。
+    """
+    os.environ["FEISHU_APP_ID"] = "cli_test"
+    os.environ["FEISHU_APP_SECRET"] = "secret"
+    os.environ["GATEWAY_BACKEND"] = "eka"
+    settings = build_settings(env_path="/nonexistent/.env")
+    gateway = Gateway(settings)
+    client = SlowFrameClient()
+    gateway.client = client
+    gateway.backend = StagedBackend(
+        [
+            (0.0, AgentEvent(kind="narration", text="片段1")),
+            # 等推帧任务把这一帧发出去（PATCH 还在路上），再报错
+            (0.1, AgentEvent(kind="error", text="RAGFlow 失联")),
+        ]
+    )
+
+    asyncio.run(gateway.answer(_item()))
+
+    assert client.updates, "没有任何卡片更新"
+    assert "RAGFlow 失联" in client.updates[-1], (
+        f"错误卡片被过期帧盖掉了，最后一帧是：{client.updates[-1][:80]}"
+    )
+
+
+def test_mermaid_followup_card_keeps_thinking_panel():
+    """mermaid 补发的卡片会盖掉最终帧——思考过程面板不能丢。"""
+
+    class FakeMermaid:
+        async def render(self, code: str) -> bytes:
+            return b"PNG"
+
+    answer = "结论[ID:1]\n\n```mermaid\ngraph TD;\nA-->B;\n```"
+    gateway, client, _ = _gateway(
+        [
+            [
+                AgentEvent(kind="reasoning", text="先看流程"),
+                AgentEvent(kind="narration", text=answer),
+                AgentEvent(
+                    kind="citation",
+                    citations=[
+                        Citation.from_dict(
+                            {"id": "1", "doc_name": "a.pdf", "content": "原文"}
+                        )
+                    ],
+                ),
+            ]
+        ]
+    )
+    gateway.mermaid = FakeMermaid()
+
+    asyncio.run(gateway.answer(_item()))
+
+    assert "🤔 思考过程" in _panel_titles(_last_card(client)), (
+        "mermaid 补发的卡片把思考过程面板丢了"
+    )
 
 
 def test_first_text_frame_is_pushed_right_after_thinking_hint():

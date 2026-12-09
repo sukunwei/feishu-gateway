@@ -150,7 +150,11 @@ class EkaBackend:
                         for produced in translate_event(event):
                             yield produced
         except httpx.HTTPError as exc:
-            raise RuntimeError(f"调用 EKA chat 失败: {exc}") from exc
+            # httpx 的超时异常 str() 只剩 "timed out" 这类尾巴，read 超时更是
+            # 完全为空——带上异常类型名，用户才看得出是超时还是连不上
+            raise RuntimeError(
+                f"调用 EKA chat 失败（{type(exc).__name__}）：{exc}"
+            ) from exc
 
     async def close(self) -> None:
         """无长连接资源，无需清理。"""

@@ -91,6 +91,15 @@ def test_invalid_eka_mode_exits():
     raise AssertionError("非法的 EKA_MODE 应当 SystemExit")
 
 
+def test_eka_data_mode_exits():
+    """查数据（ChatBI）链路本期没接——不能让它跑出「未检索到」这种误导答案。"""
+    try:
+        _settings(GATEWAY_BACKEND="eka", EKA_MODE="data")
+    except SystemExit:
+        return
+    raise AssertionError("EKA_MODE=data 应当 SystemExit（查数据链路未接入）")
+
+
 def _run_all() -> int:
     failures = []
     for name, func in sorted(globals().items()):

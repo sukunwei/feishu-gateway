@@ -228,6 +228,21 @@ def test_read_timeout_comes_from_config_not_a_small_default():
     assert timeout.pool == 10.0
 
 
+def test_timeout_error_mentions_the_exception_type():
+    """httpx 的超时异常 ``str()`` 是空的——错误信息里要能看出原因。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    backend = _backend(handler)
+    try:
+        _drain(backend, "问题")
+    except RuntimeError as exc:
+        assert "ReadTimeout" in str(exc), f"错误信息没说出原因：{exc}"
+        return
+    raise AssertionError("超时应当抛 RuntimeError")
+
+
 def _run_all() -> int:
     failures = []
     for name, func in sorted(globals().items()):

@@ -124,8 +124,13 @@ def build_settings(env_path: str = ".env") -> Settings:
         raise SystemExit("NANZI_MODE 只能是 agent / retrieval / stream")
 
     eka_mode = os.environ.get("EKA_MODE", "knowledge").strip().lower()
-    if eka_mode not in ("knowledge", "data"):
-        raise SystemExit("EKA_MODE 只能是 knowledge / data")
+    if eka_mode != "knowledge":
+        # 查数据（ChatBI）链路本期没接：chatbi_* 事件没有翻译，配成 data
+        # 会跑出一张空卡片（显示「未检索到」），那是误导而不是报错。
+        # 要接查数据，先实现 chatbi 事件翻译再加这个取值。
+        raise SystemExit(
+            "EKA_MODE 只能是 knowledge（查数据链路尚未接入，EKA_MODE=data 会给出误导性回答）"
+        )
 
     channel = ChannelConfig(
         app_id=os.environ["FEISHU_APP_ID"],

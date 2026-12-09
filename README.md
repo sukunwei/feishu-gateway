@@ -116,7 +116,8 @@ EKA_KNOWLEDGE_DATASET_IDS=
 
 要点：
 
-- **请求固定带 `mode=knowledge`**——查数据（ChatBI）链路本期不接
+- **请求固定带 `mode=knowledge`**——查数据（ChatBI）链路本期不接（配 `EKA_MODE=data` 会直接启动失败，
+  而不是跑出一张误导性的空卡片）
 - **引用角标约定与网关一致**（`[ID:n]`），引用证据面板直接复用，一行渲染逻辑没改
 - **意图判定交给 EKA**：EKA 服务端自带 intent 分流（越界/闲聊直接拒答并给建议），
   所以 EKA 后端下网关本地的「意图短路」默认关闭（`IRRELEVANT_SHORTCUT` 留空即按后端默认）
